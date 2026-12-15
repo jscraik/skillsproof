@@ -21,7 +21,7 @@ Open `http://localhost:3000/` and leave the hero visible. Start the native app i
 ./script/build_and_run.sh --demo
 ```
 
-Wait for the success message, then leave the app closed in the menu bar until the product reveal. The popover must show `DEMO FIXTURE` and the registry card must show `BASELINE`; these disclosures are the visual boundary between deterministic evidence and live app interaction.
+Wait for the success message, then leave the popover closed until the product reveal. Look for the `Demo` badge when you open it. All data is simulated, including the Tessl card marked `LIVE`.
 
 If the icon is hidden by the notch or menu-bar crowding, temporarily quit a few nonessential menu-bar apps before presenting. Do not substitute the static website mockup for the app interaction.
 
@@ -29,17 +29,17 @@ If the icon is hidden by the notch or menu-bar crowding, temporarily quit a few 
 
 1. **0–12 seconds — Website wedge.** Keep the hero still. “When a Skill changes, yesterday’s green receipts can still look safe.”
 2. **12–22 seconds — Native reveal.** Click the Skills SDK menu-bar icon. “We built SkillsProof to bind every proof gate to one canonical candidate.”
-3. **22–42 seconds — Show the decision.** Point to `DEMO FIXTURE`, `Gate 1 of 9`, and `downstream proof held`. “This candidate has no canonical package digest, so none of its downstream evidence can count.”
-4. **42–58 seconds — Show the flow.** Scroll from Gates 2–5 toward Gates 6–9. “Validation, security, evaluation, publication, and runtime truth must all bind to that same candidate.”
-5. **58–72 seconds — Show the boundary.** Point to `BASELINE`. “The published registry baseline is useful context, but it is not proof about this candidate.”
-6. **72–84 seconds — Show the action.** Point to `COPY COMMAND`. “SkillsProof gives the operator the exact next command instead of inventing a green release state.”
+3. **22–42 seconds — Show the decision.** Point to `Demo`, then select **01 Identity**. “This candidate has no canonical package digest, so none of its downstream evidence can count.”
+4. **42–58 seconds — Show the flow.** Choose **All gates** and point across the grid from **Validation** to **Runtime**. “All nine gates need evidence for the same candidate.”
+5. **58–72 seconds — Show the boundary.** Point to the Tessl score of 66. “This demo simulates a registry result. The score alone can’t verify the local package.”
+6. **72–84 seconds — Show the action.** Reopen **01 Identity**, expand **Show command** and point to **Copy command**. “Here’s the next command to run.”
 7. **84–90 seconds — Close on Codex.** “Codex modeled the contract, implemented the fixture and interface, and proved it with tests and launch receipts.”
 
 Do not run the website’s four-view walkthrough during the core presentation. It is an optional visual explanation for judge Q&A; the native menu-bar app is the product proof.
 
 ## Judge questions
 
-- **What is deterministic?** The site walkthrough, the displayed nine-gate candidate state, and the registry card marked `BASELINE`. The native app shell, scrolling, accessibility, and copy interaction are production SwiftUI surfaces.
+- **What is deterministic?** The site walkthrough, the nine-gate candidate state and the Tessl card. The native app uses its regular SwiftUI controls for navigation and copying commands.
 - **What is live?** The app process and menu-bar interaction. In normal mode, SkillsProof reads current local SDK receipts and Tessl observations; `--demo` deliberately replaces those inputs with a stable fixture.
 - **Why Codex?** Codex was used to shape the evidence contract, implement the SwiftUI app and deterministic fixture, write tests, and preserve proof boundaries across the nine gates.
 - **What works today?** Local build, deterministic model selection, rendering, scrolling, command copy behavior, and the packaged macOS app. Hosted CI, notarization, registry publication, and review readiness remain separate claims.
