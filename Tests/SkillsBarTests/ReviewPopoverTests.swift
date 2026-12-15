@@ -1135,8 +1135,8 @@ final class ReviewPopoverTests: XCTestCase {
 
         let loadCount = await gate.loadCount
         XCTAssertEqual(loadCount, 2)
-        XCTAssertEqual(model.pendingSelectionPath, "Skills/testing/alternate/SKILL.md",
-                       "An unrelated fixture must not clear the requested copy's loading state")
+        XCTAssertNil(model.pendingSelectionPath, "The queued load reached a terminal result")
+        XCTAssertFalse(model.hasLoadedEvidence, "Evidence from the unrelated fixture must not be published")
     }
 
     @MainActor

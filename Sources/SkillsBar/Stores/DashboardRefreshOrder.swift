@@ -9,6 +9,12 @@ struct DashboardRefreshOrder {
         case failure
     }
 
+    enum Decision {
+        case ignore
+        case publish
+        case finishWithoutPublishing
+    }
+
     private(set) var generation = UUID()
     private var acceptingUpdates = false
     private var requestedPath: String?
@@ -27,19 +33,19 @@ struct DashboardRefreshOrder {
         return generation
     }
 
-    mutating func accept(_ update: Update, from request: UUID) -> Bool {
-        guard request == generation, acceptingUpdates else { return false }
+    mutating func accept(_ update: Update, from request: UUID) -> Decision {
+        guard request == generation, acceptingUpdates else { return .ignore }
         switch update {
         case .local(let path):
-            guard loadingPath == nil || loadingPath == path else { return false }
+            guard loadingPath == nil || loadingPath == path else { return .ignore }
             loadingPath = path
-            return true
+            return .publish
         case .final(let path):
             acceptingUpdates = false
-            return loadingPath == nil || loadingPath == path
+            return loadingPath == nil || loadingPath == path ? .publish : .finishWithoutPublishing
         case .failure:
             acceptingUpdates = false
-            return true
+            return .publish
         }
     }
 }

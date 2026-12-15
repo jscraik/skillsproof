@@ -83,20 +83,27 @@ final class DashboardModel: ObservableObject {
             let result = try await source.load { [weak self] local in
                 self?.publishLocal(local, request: request, start: start)
             }
-            guard order.accept(.final(result.fleet.selectedSkillPath), from: request) else { return }
-            publish(result)
+            switch order.accept(.final(result.fleet.selectedSkillPath), from: request) {
+            case .ignore:
+                return
+            case .publish:
+                publish(result)
+            case .finishWithoutPublishing:
+                pendingSelectionPath = nil
+                return
+            }
             await updateInventory(for: request, root: URL(fileURLWithPath: result.repoPath))
             guard order.generation == request else { return }
             refreshLogger.info("Evidence refresh completed in \(Int(-start.timeIntervalSinceNow * 1_000), privacy: .public) ms")
         } catch {
-            guard order.accept(.failure, from: request) else { return }
+            guard order.accept(.failure, from: request) == .publish else { return }
             publish(SkillDashboard.placeholder.withError(error.localizedDescription))
             refreshLogger.error("Evidence refresh failed after \(Int(-start.timeIntervalSinceNow * 1_000), privacy: .public) ms")
         }
     }
 
     private func publishLocal(_ local: SkillDashboard, request: UUID, start: Date) {
-        guard order.accept(.local(local.fleet.selectedSkillPath), from: request) else { return }
+        guard order.accept(.local(local.fleet.selectedSkillPath), from: request) == .publish else { return }
         publish(local)
         refreshLogger.info("Local evidence ready in \(Int(-start.timeIntervalSinceNow * 1_000), privacy: .public) ms")
     }

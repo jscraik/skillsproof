@@ -53,25 +53,25 @@ final class DashboardRefreshTests: XCTestCase {
         order.select("A")
         let old = order.begin()
         for path in choices { order.select(path) }
-        for event in late { XCTAssertFalse(order.accept(event, from: old)) }
+        for event in late { XCTAssertEqual(order.accept(event, from: old), .ignore) }
         let current = order.begin()
         let path = choices.last ?? "A"
-        XCTAssertFalse(order.accept(.local("unrelated"), from: current))
-        XCTAssertTrue(order.accept(.local(path), from: current))
-        for event in late { XCTAssertFalse(order.accept(event, from: old)) }
-        XCTAssertTrue(order.accept(.final(path), from: current))
-        for event in late { XCTAssertFalse(order.accept(event, from: current)) }
+        XCTAssertEqual(order.accept(.local("unrelated"), from: current), .ignore)
+        XCTAssertEqual(order.accept(.local(path), from: current), .publish)
+        for event in late { XCTAssertEqual(order.accept(event, from: old), .ignore) }
+        XCTAssertEqual(order.accept(.final(path), from: current), .publish)
+        for event in late { XCTAssertEqual(order.accept(event, from: current), .ignore) }
     }
 
     func testUnpinnedLocalResultBindsTheFinalAndFailureClosesPublication() {
         var order = DashboardRefreshOrder()
         let first = order.begin()
-        XCTAssertTrue(order.accept(.local("A"), from: first))
-        XCTAssertFalse(order.accept(.final("B"), from: first))
-        XCTAssertFalse(order.accept(.local("A"), from: first))
+        XCTAssertEqual(order.accept(.local("A"), from: first), .publish)
+        XCTAssertEqual(order.accept(.final("B"), from: first), .finishWithoutPublishing)
+        XCTAssertEqual(order.accept(.local("A"), from: first), .ignore)
         let retry = order.begin()
-        XCTAssertTrue(order.accept(.failure, from: retry))
-        XCTAssertFalse(order.accept(.local("A"), from: retry))
+        XCTAssertEqual(order.accept(.failure, from: retry), .publish)
+        XCTAssertEqual(order.accept(.local("A"), from: retry), .ignore)
     }
 
     @MainActor
@@ -128,6 +128,6 @@ final class DashboardRefreshTests: XCTestCase {
         old?.resume(returning: ["obsolete"])
         await refresh.value
         XCTAssertTrue(model.availableSkillPaths.isEmpty)
-        XCTAssertEqual(model.pendingSelectionPath, "B")
+        XCTAssertNil(model.pendingSelectionPath)
     }
 }
