@@ -11,6 +11,7 @@ jobs:
           name: Native build, tests and fixture snapshot
           command: |
             set -eo pipefail
+            python3 script/check_swift_files.py
             mkdir -p artifacts/native
             { git rev-parse HEAD; sw_vers; xcodebuild -version; swift --version; } | tee artifacts/native/environment.log
             unset SKILLSBAR_LIVE_INTEGRATION SKILLSBAR_REVIEW_FIXTURE
