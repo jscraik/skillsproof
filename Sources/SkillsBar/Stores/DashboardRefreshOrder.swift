@@ -42,8 +42,8 @@ struct DashboardRefreshOrder {
             return .publish
         case .final(let path):
             acceptingUpdates = false
-            guard loadingPath == nil || loadingPath == path else { return .finishWithoutPublishing }
             requestedPath = nil
+            guard loadingPath == nil || loadingPath == path else { return .finishWithoutPublishing }
             return .publish
         case .failure:
             acceptingUpdates = false

@@ -37,6 +37,19 @@ final class DashboardRefreshTests: XCTestCase {
         }
     }
 
+    func testMissingSelectionAllowsFallbackOnRetry() {
+        var order = DashboardRefreshOrder()
+        order.select("B")
+        let missing = order.begin()
+        XCTAssertEqual(order.accept(.local("A"), from: missing), .ignore)
+        XCTAssertEqual(order.accept(.final("A"), from: missing), .finishWithoutPublishing)
+
+        let retry = order.begin()
+        XCTAssertEqual(order.accept(.final("B"), from: missing), .ignore)
+        XCTAssertEqual(order.accept(.local("A"), from: retry), .publish)
+        XCTAssertEqual(order.accept(.final("A"), from: retry), .publish)
+    }
+
     func testCompletedSelectionAllowsFallbackOnNextRefresh() {
         for progressive in [false, true] {
             var order = DashboardRefreshOrder()
