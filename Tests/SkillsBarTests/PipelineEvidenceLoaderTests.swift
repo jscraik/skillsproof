@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @testable import SkillsBar
 import SkillsBarCore
@@ -265,6 +266,56 @@ final class PipelineEvidenceLoaderTests: XCTestCase {
 
             XCTAssertEqual(publication?.evidenceStatus, .unproven)
             XCTAssertTrue(publication?.nextAction.contains("publication") == true)
+        }
+    }
+
+    func testCandidateBindingsRequireOneConsistentDigest() throws {
+        let build = makeChecks(digest: digest).packageBuild
+        let decision = CandidateIdentity.evaluate(build, selectedSkillPath: selectedSkillPath)
+        let candidate = try XCTUnwrap(decision.candidate)
+        XCTAssertEqual(candidate.version, "0.2.0")
+        for first in [digest, otherDigest, ""] {
+            for second in [digest, otherDigest, ""] {
+                XCTAssertEqual(candidate.binds([first, second]), first == digest && second == digest)
+            }
+        }
+        XCTAssertFalse(candidate.binds([]))
+    }
+
+    func testInvalidBuildFieldsBlockEveryEvidenceLane() throws {
+        try withRepo { root in
+            for build in invalidBuilds() {
+                let decision = CandidateIdentity.evaluate(build, selectedSkillPath: selectedSkillPath)
+                XCTAssertNil(decision.candidate, build.stdout)
+                let receipts = makeLoader(root: root, packageBuild: build).stageReceipts()
+                XCTAssertEqual(receipts.first?.evidenceStatus, .blocked)
+                XCTAssertEqual(receipts.first?.nextAction, decision.action)
+                XCTAssertTrue(receipts.dropFirst().allSatisfy { $0.evidenceStatus == .unproven })
+            }
+        }
+    }
+
+    private func invalidBuilds() -> [CommandResult] {
+        let badFields: [[String: Any]] = [
+            ["status": "partial"], ["canonical_source_path": "Skills/other/SKILL.md"],
+            ["mutation_performed": true], ["mutation_performed": NSNull()],
+            ["package_digest": digest + "\n"], ["package_digest": digest.uppercased()]
+        ]
+        let valid: [String: Any] = [
+            "status": "built", "canonical_source_path": selectedSkillPath,
+            "mutation_performed": false, "package_digest": digest
+        ]
+        return badFields.map { fields in
+            let build = valid.merging(fields) { _, replacement in replacement }
+            return result(["status": "success", "data": ["skills_sdk_package_build": build]])
+        }
+    }
+
+    func testRuntimeCardWithConflictingPackageDigestsIsStale() throws {
+        try withRepo { root in
+            try writeRuntimeCard(root: root, digest: digest, status: "pass", nestedDigest: otherDigest)
+            let runtime = makeLoader(root: root).stageReceipts().first { $0.stage == .liveScoreAndRuntime }
+            XCTAssertEqual(runtime?.evidenceStatus, .stale)
         }
     }
 
@@ -558,7 +609,7 @@ final class PipelineEvidenceLoaderTests: XCTestCase {
         return receiptRelative
     }
 
-    private func writeRuntimeCard(root: URL, digest: String, status: String) throws {
+    private func writeRuntimeCard(root: URL, digest: String, status: String, nestedDigest: String? = nil) throws {
         let path = root.appendingPathComponent(
             ".harness/evidence/runtime-proof/example/codex/runtime-card.json"
         )
@@ -569,6 +620,7 @@ final class PipelineEvidenceLoaderTests: XCTestCase {
                 "skill_handle": "example",
                 "runtime_target": "codex",
                 "runtime_status": status,
+                "metadata": nestedDigest.map { ["package_digest": $0] } ?? [:],
                 "package_digest": digest,
                 "installed_digest": digest,
                 "doctor_status": "pass",
@@ -588,3 +640,92 @@ final class PipelineEvidenceLoaderTests: XCTestCase {
         try data.write(to: url)
     }
 }
+
+#if DEBUG
+extension PipelineEvidenceLoaderTests {
+    @MainActor
+    func testExportNativeEvidence() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["SKILLSPROOF_EXPORT_DIRECTORY"] else {
+            throw XCTSkip("Run script/verify_evidence.py to request native evidence")
+        }
+        let fixture = try XCTUnwrap(env["SKILLSPROOF_EXPORT_FIXTURE"])
+        let stage = try XCTUnwrap(PipelineStage.allCases.first { String($0.number) == env["SKILLSPROOF_EXPORT_GATE"] })
+        let folder = URL(fileURLWithPath: path, isDirectory: true)
+        let appearance = env["SKILLSPROOF_EXPORT_APPEARANCE"]
+        try withRepo { root in
+            let dashboard = try fixtureDashboard(root: root, fixture: fixture)
+            try export(dashboard, stage: stage, dark: appearance == "dark", folder: folder, root: root)
+        }
+    }
+
+    private func fixtureDashboard(root: URL, fixture: String) throws -> SkillDashboard {
+        let checks = try fixtureChecks(root: root, fixture: fixture)
+        let receipts = makeLoader(root: root, checks: checks).stageReceipts()
+        var dashboard = SkillDashboard.reviewFixture
+        dashboard.displayName = "example"
+        dashboard.registryPath = "fixture/example"
+        dashboard.tessl.dataOrigin = .fixture
+        dashboard.tessl.recoveryCommand = ""
+        dashboard.version = "0.2.0"
+        dashboard.fleet.selectedSkillPath = selectedSkillPath
+        dashboard.refreshedAt = Date(timeIntervalSince1970: 0)
+        dashboard.pipeline = PipelineCandidate(
+            fingerprint: "candidate-fingerprint", governedInputPaths: [selectedSkillPath],
+            observedAt: dashboard.refreshedAt, stageReceipts: receipts
+        )
+        return dashboard
+    }
+
+    private func fixtureChecks(root: URL, fixture: String) throws -> PipelineEvidenceLoader.LocalChecks {
+        if fixture == "missing-digest" {
+            return makeChecks(digest: "")
+        }
+        guard fixture == "complete" || fixture == "conflicting-runtime" else { throw CocoaError(.fileReadCorruptFile) }
+        let gates = ["oss_local", "oss_cloud", "tessl_local_proof", "tessl_dry_run", "handoff_readiness"]
+        try writeGateChain(root: root, gates: gates, digest: digest, scenarioIDs: ["scenario-a"])
+        try writeReleaseReceipt(root: root, gate: "tessl_live_registry", digest: digest, scenarioIDs: ["scenario-a"])
+        try writeRuntimeCard(root: root, digest: digest, status: "pass",
+                             nestedDigest: fixture == "conflicting-runtime" ? otherDigest : nil)
+        return makeChecks(digest: digest)
+    }
+
+    @MainActor
+    private func export(_ dashboard: SkillDashboard, stage: PipelineStage, dark: Bool, folder: URL, root: URL) throws {
+        _ = NSApplication.shared
+        var config = SnapshotConfiguration(colorScheme: dark ? .dark : .light)
+        try SnapshotRenderer.render(dashboard: dashboard, configuration: config, to: folder.appendingPathComponent("dashboard.png"))
+        config.selectedStage = stage
+        try SnapshotRenderer.render(dashboard: dashboard, configuration: config, to: folder.appendingPathComponent("selected-gate.png"))
+        let pipeline = dashboard.pipeline
+        let focus = FocusNavigatorModel(candidate: pipeline, initialStage: stage)
+        let receipt = try XCTUnwrap(focus.receipt(in: pipeline))
+        try verifyCopy(receipt.command, folder: folder, root: root)
+        try writeJSON(decisions(pipeline, selected: receipt), to: folder.appendingPathComponent("assertions.json"))
+    }
+
+    private func decisions(_ pipeline: PipelineCandidate, selected: PipelineStageReceipt) -> [String: Any] {
+        let gates: [[String: Any]] = pipeline.orderedReceipts.map { receipt in
+            ["gate": receipt.stage.number, "title": receipt.stage.title, "status": receipt.evidenceStatus.label,
+             "contribution": pipeline.contribution(for: receipt), "action": receipt.nextAction]
+        }
+        return ["gates": gates, "posture": pipeline.postureScore, "selectedGate": selected.stage.number,
+                "fingerprint": pipeline.fingerprint, "skill": selectedSkillPath,
+                "packageDigest": pipeline.orderedReceipts.first?.modelProfile as Any? ?? NSNull(),
+                "commandAvailable": !selected.command.isEmpty]
+    }
+
+    @MainActor
+    private func verifyCopy(_ command: String, folder: URL, root: URL) throws {
+        guard !command.isEmpty else { return }
+        let board = ReviewPopoverTests.TestPasteboard()
+        XCTAssertTrue(CopyFeedbackModel(pasteboard: board).copy(command))
+        let copied = try XCTUnwrap(board.string)
+        XCTAssertEqual(copied, command)
+        let prefix = DashboardLoader.copyCommand(root: root, command: "")
+        XCTAssertTrue(copied.hasPrefix(prefix))
+        let portable = "cd '<fixture-root>' && " + copied.dropFirst(prefix.count)
+        try portable.write(to: folder.appendingPathComponent("clipboard.txt"), atomically: true, encoding: .utf8)
+    }
+}
+#endif

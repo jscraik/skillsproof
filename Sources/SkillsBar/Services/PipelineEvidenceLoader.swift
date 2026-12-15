@@ -50,25 +50,15 @@ struct PipelineEvidenceLoader {
         self.fileManager = fileManager
     }
 
-    var packageDigest: String? {
-        guard commandSucceeded(checks.packageBuild),
-              let payload = checks.packageBuild.json,
-              payload.string(at: ["data", "skills_sdk_package_build", "status"]) == "built",
-              payload.string(at: ["data", "skills_sdk_package_build", "canonical_source_path"]) == selectedSkillPath,
-              payload.bool(at: ["data", "skills_sdk_package_build", "mutation_performed"]) == false,
-              let digest = payload.string(at: ["data", "skills_sdk_package_build", "package_digest"]),
-              Self.isPackageDigest(digest) else { return nil }
-        return digest
-    }
-
     func stageReceipts() -> [PipelineStageReceipt] {
-        let digest = packageDigest
-        let identity = identityReceipt(digest: digest)
-        let mechanical = mechanicalReceipt(digest: digest)
-        let security = securityReceipt(digest: digest)
-        let preparation = preparationReceipt(digest: digest)
+        let decision = CandidateIdentity.evaluate(checks.packageBuild, selectedSkillPath: selectedSkillPath)
+        let candidate = decision.candidate
+        let identity = identityReceipt(decision)
+        let mechanical = mechanicalReceipt(candidate: candidate)
+        let security = securityReceipt(candidate: candidate)
+        let preparation = preparationReceipt(candidate: candidate)
 
-        guard let digest else {
+        guard let candidate else {
             return [identity, mechanical, security, preparation] + [
                 unproven(.ossLocal, profile: "oss-local", action: "Current package digest required before Eval local proof"),
                 unproven(.ossCloud, profile: "oss-cloud", action: "Current package digest required before Eval cloud proof"),
@@ -78,8 +68,8 @@ struct PipelineEvidenceLoader {
             ]
         }
 
-        let local = boundGate("oss_local", digest: digest)
-        let cloud = boundGate("oss_cloud", digest: digest)
+        let local = boundGate("oss_local", candidate: candidate)
+        let cloud = boundGate("oss_cloud", candidate: candidate)
         let localIDs = scenarioIDs(from: local)
         let cloudState: ReceiptState
         if case let .passed(path, cloudIDs) = cloud,
@@ -93,11 +83,11 @@ struct PipelineEvidenceLoader {
         }
         let staging = combinedGate(
             ["tessl_local_proof", "tessl_dry_run", "handoff_readiness"],
-            digest: digest,
+            candidate: candidate,
             expectedScenarioIDs: localIDs
         )
-        let publication = publicationGate(digest: digest)
-        let runtime = runtimeGate(digest: digest)
+        let publication = publicationGate(candidate: candidate)
+        let runtime = runtimeGate(candidate: candidate)
 
         return [
             identity,
@@ -137,7 +127,8 @@ struct PipelineEvidenceLoader {
         ]
     }
 
-    private func identityReceipt(digest: String?) -> PipelineStageReceipt {
+    private func identityReceipt(_ decision: CandidateIdentity.Decision) -> PipelineStageReceipt {
+        let digest = decision.candidate?.digest
         let command = DashboardLoader.copyCommand(
             root: root,
             command: DashboardLoader.packageBuildCommand(for: selectedSkillPath)
@@ -151,43 +142,14 @@ struct PipelineEvidenceLoader {
             receiptPath: nil,
             modelProfile: digest,
             observedAt: digest == nil ? nil : observedAt,
-            nextAction: digest == nil
-                ? identityFailureReason
-                : "Canonical package digest established"
+            nextAction: decision.action
         )
     }
-
-    private var identityFailureReason: String {
-        let result = checks.packageBuild
-        guard result.exitCode == 0 else {
-            let detail = result.shortFailure.trimmingCharacters(in: .whitespacesAndNewlines)
-            return detail.isEmpty
-                ? "Automatic identity command exited with status \(result.exitCode)"
-                : "Automatic identity command failed: \(detail)"
-        }
-        guard let payload = result.json else {
-            return "Automatic identity command returned unreadable JSON"
-        }
-        guard payload.string(at: ["status"]) == "success" else {
-            return "Automatic identity command did not report success"
-        }
-        guard payload.string(at: ["data", "skills_sdk_package_build", "status"]) == "built" else {
-            return "Automatic identity command did not build a package digest"
-        }
-        guard payload.string(at: ["data", "skills_sdk_package_build", "canonical_source_path"]) == selectedSkillPath else {
-            return "Automatic identity result referred to a different skill source"
-        }
-        guard payload.bool(at: ["data", "skills_sdk_package_build", "mutation_performed"]) == false else {
-            return "Automatic identity result did not confirm a read-only check"
-        }
-        return "Automatic identity command returned an invalid package digest"
-    }
-
-    private func mechanicalReceipt(digest: String?) -> PipelineStageReceipt {
+    private func mechanicalReceipt(candidate: CandidateIdentity?) -> PipelineStageReceipt {
         let packagePassed = packageVerifyPassed
         let auditPassed = strictAuditPassed
         let status: PipelineEvidenceStatus
-        if digest == nil {
+        if candidate == nil {
             status = .unproven
         } else if packagePassed && auditPassed {
             status = .passed
@@ -214,7 +176,7 @@ struct PipelineEvidenceLoader {
         )
     }
 
-    private func securityReceipt(digest: String?) -> PipelineStageReceipt {
+    private func securityReceipt(candidate: CandidateIdentity?) -> PipelineStageReceipt {
         let resultDigest = checks.securityRiskModes.json?.string(
             at: ["data", "skills_sdk_risk_mode_taxonomy", "package_digest"]
         )
@@ -222,7 +184,7 @@ struct PipelineEvidenceLoader {
             root: root,
             command: DashboardLoader.securityCommand(for: selectedSkillPath)
         )
-        guard let digest else {
+        guard let candidate else {
             return PipelineStageReceipt(
                 stage: .securityReview,
                 candidateFingerprint: evidenceFingerprint,
@@ -235,7 +197,7 @@ struct PipelineEvidenceLoader {
                 nextAction: "Canonical digest required before security evidence"
             )
         }
-        guard commandSucceeded(checks.securityRiskModes), resultDigest == digest else {
+        guard commandSucceeded(checks.securityRiskModes), resultDigest == candidate.digest else {
             return PipelineStageReceipt(
                 stage: .securityReview,
                 candidateFingerprint: evidenceFingerprint,
@@ -259,7 +221,7 @@ struct PipelineEvidenceLoader {
             let severity = ($0["severity"] as? String)?.lowercased()
             return severity == "critical" || severity == "high"
         }
-        let governedLane = securityLaneReceipt(digest: digest)
+        let governedLane = securityLaneReceipt(candidate: candidate)
         let governedPath = path(from: governedLane)
         let governedAction: String
         let cleanStatus: PipelineEvidenceStatus
@@ -293,7 +255,7 @@ struct PipelineEvidenceLoader {
         )
     }
 
-    private func securityLaneReceipt(digest: String) -> ReceiptState {
+    private func securityLaneReceipt(candidate: CandidateIdentity) -> ReceiptState {
         let skillName = URL(fileURLWithPath: selectedSkillPath).deletingLastPathComponent().lastPathComponent
         let url = root
             .appendingPathComponent(".harness/evidence/skills-sdk/oss-security")
@@ -308,27 +270,27 @@ struct PipelineEvidenceLoader {
               receipt["status"] as? String == "pass",
               let receiptDigest = receipt["package_digest"] as? String,
               let laneDigest = receipt["security_lane_digest"] as? String,
-              Self.isPackageDigest(receiptDigest),
-              Self.isPackageDigest(laneDigest),
+              CandidateIdentity.isPackageDigest(receiptDigest),
+              CandidateIdentity.isPackageDigest(laneDigest),
               receipt["execution_performed"] as? Bool == false,
               receipt["network_accessed"] as? Bool == false,
               receipt["credentials_accessed"] as? Bool == false,
               receipt["mutation_performed"] as? Bool == false else {
             return .unproven(reason: "Full governed security receipt is missing or malformed")
         }
-        guard receiptDigest == digest else {
+        guard receiptDigest == candidate.digest else {
             return .stale(path: relative)
         }
         return .passed(path: relative, scenarioIDs: [])
     }
 
-    private func preparationReceipt(digest: String?) -> PipelineStageReceipt {
+    private func preparationReceipt(candidate: CandidateIdentity?) -> PipelineStageReceipt {
         let scenario = scenarioQualityPassed
         let scorer = scorerQualityPassed
         let calibration = scorerCalibrationPassed
         let passedCount = [scenario, scorer, calibration].filter { $0 }.count
         let status: PipelineEvidenceStatus
-        if digest == nil { status = .unproven }
+        if candidate == nil { status = .unproven }
         else if passedCount == 3 { status = .passed }
         else if passedCount > 0 { status = .reviewRequired }
         else { status = .blocked }
@@ -400,7 +362,7 @@ struct PipelineEvidenceLoader {
         result.exitCode == 0 && result.json?.string(at: ["status"]) == "success"
     }
 
-    private func boundGate(_ gateID: String, digest: String) -> ReceiptState {
+    private func boundGate(_ gateID: String, candidate: CandidateIdentity) -> ReceiptState {
         let chainPath = handoffDirectory.appendingPathComponent("gate-chain.json")
         guard let chain = loadObject(chainPath),
               chain["schema_version"] as? String == "skills-sdk.gate-chain.v1",
@@ -412,12 +374,12 @@ struct PipelineEvidenceLoader {
               let receiptURL = safeURL(rawReceiptPath) else {
             return .unproven(reason: "Missing governed \(gateID) gate-chain entry")
         }
-        return validateReleaseReceipt(receiptURL, expectedGate: gateID, digest: digest)
+        return validateReleaseReceipt(receiptURL, expectedGate: gateID, candidate: candidate)
     }
 
     private func combinedGate(
         _ gateIDs: [String],
-        digest: String,
+        candidate: CandidateIdentity,
         expectedScenarioIDs: [String]
     ) -> ReceiptState {
         guard !expectedScenarioIDs.isEmpty else {
@@ -426,7 +388,7 @@ struct PipelineEvidenceLoader {
         var paths: [String] = []
         let expected = expectedScenarioIDs.sorted()
         for gateID in gateIDs {
-            let state = boundGate(gateID, digest: digest)
+            let state = boundGate(gateID, candidate: candidate)
             switch state {
             case let .passed(path, scenarioIDs):
                 guard scenarioIDs.sorted() == expected else {
@@ -444,28 +406,28 @@ struct PipelineEvidenceLoader {
         return .passed(path: paths.joined(separator: ", "), scenarioIDs: expected)
     }
 
-    private func publicationGate(digest: String) -> ReceiptState {
-        let combined = releaseReceipt(named: "tessl_live_registry", digest: digest)
+    private func publicationGate(candidate: CandidateIdentity) -> ReceiptState {
+        let combined = releaseReceipt(named: "tessl_live_registry", candidate: candidate)
         if case .passed = combined {
-            guard registryReceiptBindsCandidate(digest: digest) else {
+            guard registryReceiptBindsCandidate(candidate: candidate) else {
                 return .blocked(
                     path: path(from: combined) ?? "",
                     reason: "Live Tessl registry receipt lacks an explicit candidate package digest"
                 )
             }
-            return registryObservationBlocker().map {
+            return registryObservationBlocker(candidate: candidate).map {
                 .blocked(path: path(from: combined) ?? "", reason: $0)
             } ?? combined
         }
-        let publication = releaseReceipt(named: "tessl_publication", digest: digest)
-        let score = releaseReceipt(named: "tessl_score", digest: digest)
+        let publication = releaseReceipt(named: "tessl_publication", candidate: candidate)
+        let score = releaseReceipt(named: "tessl_score", candidate: candidate)
         guard case let .passed(publicationPath, publicationIDs) = publication,
               case let .passed(scorePath, scoreIDs) = score else {
             if case .stale = publication { return publication }
             if case .stale = score { return score }
             return .unproven(reason: "Candidate-bound Tessl publication and score receipts are required")
         }
-        if let blocker = registryObservationBlocker() {
+        if let blocker = registryObservationBlocker(candidate: candidate) {
             return .blocked(
                 path: [publicationPath, scorePath].joined(separator: ", "),
                 reason: blocker
@@ -477,7 +439,7 @@ struct PipelineEvidenceLoader {
         )
     }
 
-    private func registryReceiptBindsCandidate(digest: String) -> Bool {
+    private func registryReceiptBindsCandidate(candidate: CandidateIdentity) -> Bool {
         let receiptURL = handoffDirectory.appendingPathComponent("release-gate-tessl_live_registry.json")
         guard let receipt = loadObject(receiptURL),
               let refs = receipt["evidence_refs"] as? [String] else { return false }
@@ -486,22 +448,22 @@ struct PipelineEvidenceLoader {
             guard let url = safeURL(ref), let object = loadObject(url) else { return false }
             documents.append(object)
         }
-        let registryDigests = Set(documents.flatMap { collectStrings(named: "registry_package_digest", in: $0) })
-        return registryDigests == [digest]
+        let registryDigests = documents.flatMap { collectStrings(named: "registry_package_digest", in: $0) }
+        return candidate.binds(registryDigests)
     }
 
-    private func releaseReceipt(named gateID: String, digest: String) -> ReceiptState {
+    private func releaseReceipt(named gateID: String, candidate: CandidateIdentity) -> ReceiptState {
         let url = handoffDirectory.appendingPathComponent("release-gate-\(gateID).json")
         guard fileManager.fileExists(atPath: url.path) else {
             return .unproven(reason: "Missing \(gateID) receipt")
         }
-        return validateReleaseReceipt(url, expectedGate: gateID, digest: digest)
+        return validateReleaseReceipt(url, expectedGate: gateID, candidate: candidate)
     }
 
     private func validateReleaseReceipt(
         _ receiptURL: URL,
         expectedGate: String,
-        digest: String
+        candidate: CandidateIdentity
     ) -> ReceiptState {
         let relativeReceipt = relativePath(receiptURL)
         guard let receipt = loadObject(receiptURL),
@@ -522,11 +484,11 @@ struct PipelineEvidenceLoader {
             }
             documents.append(object)
         }
-        let digests = Set(documents.flatMap { collectStrings(named: "package_digest", in: $0) })
+        let digests = documents.flatMap { collectStrings(named: "package_digest", in: $0) }
         guard !digests.isEmpty else {
             return .unproven(reason: "\(expectedGate) receipt is not bound to a package digest")
         }
-        guard digests == Set([digest]) else {
+        guard candidate.binds(digests) else {
             return .stale(path: relativeReceipt)
         }
         let receiptScenarioIDs = Array(Set(documents.flatMap { scenarioIDs(in: $0) })).sorted()
@@ -540,7 +502,7 @@ struct PipelineEvidenceLoader {
         return .passed(path: relativeReceipt, scenarioIDs: receiptScenarioIDs)
     }
 
-    private func runtimeGate(digest: String) -> ReceiptState {
+    private func runtimeGate(candidate: CandidateIdentity) -> ReceiptState {
         let skillName = URL(fileURLWithPath: selectedSkillPath).deletingLastPathComponent().lastPathComponent
         let runtimeRoot = root
             .appendingPathComponent(".harness/evidence/runtime-proof")
@@ -562,16 +524,16 @@ struct PipelineEvidenceLoader {
                   String(describing: card["schema_version"] ?? "") == "1",
                   card["skill_handle"] as? String == skillName else { continue }
             let digests = collectStrings(named: "package_digest", in: card)
-            if !digests.isEmpty, !digests.contains(digest) {
+            guard !digests.isEmpty else { continue }
+            guard candidate.binds(digests) else {
                 sawMismatch = cardURL
                 continue
             }
-            guard digests.contains(digest) else { continue }
             let status = (card["runtime_status"] as? String ?? "").lowercased()
             let installedDigests = collectStrings(named: "installed_digest", in: card)
             let doctorStatuses = collectStrings(named: "doctor_status", in: card)
             let behaviorStatuses = collectStrings(named: "observed_behavior_status", in: card)
-            let runtimeComplete = installedDigests == [digest]
+            let runtimeComplete = installedDigests == [candidate.digest]
                 && doctorStatuses.contains(where: Self.isPassStatus)
                 && behaviorStatuses.contains(where: Self.isPassStatus)
             if (status == "pass" || status == "passed" || status == "success"), runtimeComplete {
@@ -733,7 +695,7 @@ struct PipelineEvidenceLoader {
             && required.allSatisfy { ($0["status"] as? String)?.lowercased() == "pass" }
     }
 
-    private func registryObservationBlocker() -> String? {
+    private func registryObservationBlocker(candidate: CandidateIdentity) -> String? {
         guard tessl.ok, tessl.dataOrigin == .liveCLI else {
             return "Candidate receipt exists, but live Tessl registry confirmation is unavailable"
         }
@@ -744,9 +706,7 @@ struct PipelineEvidenceLoader {
               visibility == "private" || visibility == "public" else {
             return "Live Tessl registry confirmation has no governed visibility"
         }
-        guard let packageVersion = checks.packageBuild.json?.string(
-            at: ["data", "skills_sdk_package_build", "version"]
-        ),
+        guard let packageVersion = candidate.version,
               let registryVersion = tessl.registryVersion,
               normalizeSemanticVersion(packageVersion) == normalizeSemanticVersion(registryVersion) else {
             return "Live Tessl registry version does not match the current package version"
@@ -756,9 +716,5 @@ struct PipelineEvidenceLoader {
 
     private static func isPassStatus(_ value: String) -> Bool {
         ["pass", "passed", "success"].contains(value.lowercased())
-    }
-
-    static func isPackageDigest(_ value: String) -> Bool {
-        value.range(of: #"^sha256:[0-9a-f]{64}$"#, options: .regularExpression) != nil
     }
 }
