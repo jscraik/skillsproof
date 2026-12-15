@@ -2,19 +2,21 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { PNG } from "pngjs";
+import { preview } from "vite";
 
 const root = new URL("../", import.meta.url);
 
-async function render() {
-  const workerUrl = new URL("../dist/server/index.js", import.meta.url);
-  workerUrl.searchParams.set("test", `${process.pid}-${Date.now()}`);
-  const { default: worker } = await import(workerUrl.href);
+// The built Worker imports cloudflare: modules that Node cannot load directly.
+let server;
+test.before(async () => {
+  server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+});
+test.after(async () => {
+  await server?.close();
+});
 
-  return worker.fetch(
-    new Request("http://localhost/", { headers: { accept: "text/html" } }),
-    { ASSETS: { fetch: async () => new Response("Not found", { status: 404 }) } },
-    { waitUntil() {}, passThroughOnException() {} },
-  );
+async function render() {
+  return fetch(server.resolvedUrls.local[0], { headers: { accept: "text/html" } });
 }
 
 test("server-renders the SkillsBar evidence landing page", async () => {
