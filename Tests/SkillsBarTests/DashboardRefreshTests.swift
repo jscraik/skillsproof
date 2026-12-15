@@ -37,6 +37,24 @@ final class DashboardRefreshTests: XCTestCase {
         }
     }
 
+    func testCompletedSelectionAllowsFallbackOnNextRefresh() {
+        for progressive in [false, true] {
+            var order = DashboardRefreshOrder()
+            order.select("A")
+            let selected = order.begin()
+            if progressive {
+                XCTAssertEqual(order.accept(.local("A"), from: selected), .publish)
+            }
+            XCTAssertEqual(order.accept(.final("A"), from: selected), .publish)
+
+            let fallback = order.begin()
+            XCTAssertEqual(order.accept(.local("A"), from: selected), .ignore)
+            XCTAssertEqual(order.accept(.local("B"), from: fallback), .publish)
+            XCTAssertEqual(order.accept(.final("A"), from: selected), .ignore)
+            XCTAssertEqual(order.accept(.final("B"), from: fallback), .publish)
+        }
+    }
+
     func testGeneratedSelectionInterleavings() {
         let late: [DashboardRefreshOrder.Update] = [.local("A"), .final("A"), .failure, .local("B"), .final("B")]
         for choices in [["B"], ["B", "A"], ["A"], ["B", "C", "B"]] {
