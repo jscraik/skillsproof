@@ -1,10 +1,13 @@
 # SkillsProof
 
-![SkillsProof demo fixture showing a blocked candidate-identity gate and a separately labelled Tessl baseline](mockups/skillsbar-supported-demo-fixture.png)
+<p align="center">
+  <img src="mockups/skillsbar-supported-demo-fixture.png" width="48%" alt="SkillsProof menu-bar overview with nine verification gates, Identity selected and eight gates awaiting proof">
+  <img src="mockups/skillsproof-demo-identity.png" width="48%" alt="Candidate identity detail showing a missing canonical package digest and the Show command and Copy command controls">
+</p>
 
-*Retained demo-fixture preview. The `DEMO FIXTURE` and `BASELINE` labels identify
-synthetic evidence; this image does not establish current live SDK or registry
-state. Run the demo below to inspect the current app.*
+*Native SwiftUI snapshots of the overview and Identity detail in demo mode.
+The `Demo` badge applies to the whole popover, including the simulated Tessl
+score and its `LIVE` label.*
 
 ![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/jscraik/skillsproof?utm_source=oss&utm_medium=github&utm_campaign=jscraik%2Fskillsproof&labelColor=171717&color=FF570A&link=https%3A%2F%2Fcoderabbit.ai&label=CodeRabbit+Reviews)
 
@@ -28,10 +31,10 @@ cd skillsproof
 ./script/build_and_run.sh --demo
 ```
 
-Click the Skills SDK document icon in the macOS menu bar. Expect a popover
-labelled `DEMO FIXTURE`, with Gate 1 awaiting candidate identity and a separate
-registry card labelled `BASELINE`. These are synthetic inputs. The demo does
-not establish live SDK, registry, hosted CI or release readiness.
+Click the Skills SDK icon in the macOS menu bar. Look for the `Demo` badge
+and the nine **Verification gates**. Select **01 Identity** to see why the
+candidate needs review, then choose **All gates** to return to the overview.
+The demo uses synthetic data and makes no live SDK or registry checks.
 
 For your own local evidence, use [`./Launch.command`](#run) and
 [configure the data source](#configure-the-data-source). The optional
