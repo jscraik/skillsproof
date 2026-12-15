@@ -258,6 +258,24 @@ Security presentation is severity-first and shared by local and registry evidenc
 
 ## Validation
 
+On macOS with Xcode selected, run a simulated candidate through the native
+dashboard and open a specific gate (1–9) in a new output directory.
+
+```bash
+python3 script/verify_evidence.py --fixture missing-digest --gate 1 --appearance dark --output artifacts/identity
+python3 script/verify_evidence.py --fixture conflicting-runtime --gate 9 --appearance light --output artifacts/stale
+python3 script/verify_evidence.py --fixture complete --gate 9 --output artifacts/complete
+```
+
+The CLI builds the debug XCTest bundle, checks all nine statuses and the
+posture score, then saves `dashboard.png`, `selected-gate.png`, `assertions.json`
+and `manifest.json`. Gates 1–4 also exercise the copy handler with an in-memory
+pasteboard and save `clipboard.txt` with the temporary root replaced.
+Use `--build-path` with a new directory for a cold build. The manifest identifies
+the base commit, working source inputs, test binary and evidence files.
+These captures show fixture decisions only. Live SDK, registry and interactive
+UI acceptance require separate evidence.
+
 Run the narrow checks first, then widen only when the changed surface requires it.
 
 The repository-owned pull-request contract can be checked without SwiftPM or

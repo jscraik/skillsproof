@@ -27,6 +27,7 @@ struct SnapshotConfiguration {
     /// `nil` inherits the host appearance. Snapshot tests set an explicit
     /// scheme so light and dark rendering stay independently verifiable.
     var colorScheme: ColorScheme? = nil
+    var selectedStage: PipelineStage? = nil
 
     static let `default` = SnapshotConfiguration()
 }
@@ -44,6 +45,8 @@ private struct SnapshotModeKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var skillsBarSnapshotStage: PipelineStage? = nil
+
     var skillsBarReduceTransparencyOverride: Bool? {
         get { self[ReduceTransparencyOverrideKey.self] }
         set { self[ReduceTransparencyOverrideKey.self] = newValue }
@@ -129,6 +132,7 @@ enum SnapshotRenderer {
             .environment(\.skillsBarReduceTransparencyOverride, configuration.reduceTransparency)
             .environment(\.skillsBarIncreasedContrastOverride, configuration.increasedContrast)
             .environment(\.skillsBarSnapshotMode, true)
+            .environment(\.skillsBarSnapshotStage, configuration.selectedStage)
             .preferredColorScheme(configuration.colorScheme)
         let hostingView = NSHostingView(rootView: view)
         switch configuration.colorScheme {

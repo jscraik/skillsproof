@@ -17,7 +17,7 @@ struct PrototypePopover: View {
 
     init(dashboard: SkillDashboard, isRefreshing: Bool, isFixture: Bool,
          paths: [String], selectedPath: String, pinned: Bool,
-         onSelect: ((String) -> Void)?, onRefresh: (() -> Void)?) {
+         onSelect: ((String) -> Void)?, onRefresh: (() -> Void)?, initialStage: PipelineStage? = nil) {
         self.dashboard = dashboard
         self.isRefreshing = isRefreshing
         self.isFixture = isFixture
@@ -26,7 +26,8 @@ struct PrototypePopover: View {
         self.pinned = pinned
         self.onSelect = onSelect
         self.onRefresh = onRefresh
-        _navigation = StateObject(wrappedValue: FocusNavigatorModel(candidate: dashboard.pipeline))
+        _detail = State(initialValue: initialStage != nil)
+        _navigation = StateObject(wrappedValue: FocusNavigatorModel(candidate: dashboard.pipeline, initialStage: initialStage))
     }
 
     var body: some View {

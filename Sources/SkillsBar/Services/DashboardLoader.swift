@@ -179,7 +179,8 @@ struct DashboardLoader {
         let fingerprint = Self.candidateFingerprint(root: root, selectedSkillPath: selectedSkillPath)
         let packageBuildResult = await run(root: root, command: packageBuildCommand)
         let cacheKey = "\(root.standardizedFileURL.path)::\(selectedSkillPath)"
-        let digest = Self.packageDigest(from: packageBuildResult, selectedSkillPath: selectedSkillPath)
+        let identity = CandidateIdentity.evaluate(packageBuildResult, selectedSkillPath: selectedSkillPath)
+        let digest = identity.candidate?.digest
         let cachedChecks = digest.flatMap {
             Self.localEvidenceCache.entry(for: cacheKey, packageDigest: $0)?.checks
         }
@@ -605,23 +606,6 @@ struct DashboardLoader {
             for: governedInputURLs(root: root, selectedSkillPath: selectedSkillPath),
             root: root
         ) ?? "unreadable-candidate"
-    }
-
-    private static func packageDigest(
-        from result: CommandResult,
-        selectedSkillPath: String
-    ) -> String? {
-        guard result.exitCode == 0,
-              let payload = result.json,
-              payload.string(at: ["status"]) == "success",
-              payload.string(at: ["data", "skills_sdk_package_build", "status"]) == "built",
-              payload.string(at: ["data", "skills_sdk_package_build", "canonical_source_path"]) == selectedSkillPath,
-              payload.bool(at: ["data", "skills_sdk_package_build", "mutation_performed"]) == false,
-              let digest = payload.string(at: ["data", "skills_sdk_package_build", "package_digest"]),
-              digest.range(of: #"^sha256:[0-9a-f]{64}$"#, options: .regularExpression) != nil else {
-            return nil
-        }
-        return digest
     }
 
     private static func isContained(_ child: URL, beneath parent: URL) -> Bool {

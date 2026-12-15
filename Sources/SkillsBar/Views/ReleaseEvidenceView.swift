@@ -8,6 +8,7 @@ private enum SkillsBarMotion {
 }
 
 struct ReleaseEvidenceView: View {
+    @Environment(\.skillsBarSnapshotStage) private var snapshotStage
     let dashboard: SkillDashboard
     let isRefreshing: Bool
     let isFixture: Bool
@@ -40,7 +41,8 @@ struct ReleaseEvidenceView: View {
     var body: some View {
         PrototypePopover(dashboard: dashboard, isRefreshing: isRefreshing, isFixture: isFixture,
                          paths: availableSkillPaths, selectedPath: selectedSkillPath,
-                         pinned: isSkillSelectionPinned, onSelect: onSelectSkill, onRefresh: onRefresh)
+                         pinned: isSkillSelectionPinned, onSelect: onSelectSkill, onRefresh: onRefresh,
+                         initialStage: snapshotStage)
     }
 }
 

@@ -6,7 +6,7 @@ import XCTest
 
 final class ReviewPopoverTests: XCTestCase {
     @MainActor
-    private final class TestPasteboard: PasteboardWriting {
+    final class TestPasteboard: PasteboardWriting {
         var string: String?
         var acceptsWrites = true
 
@@ -1121,29 +1121,22 @@ final class ReviewPopoverTests: XCTestCase {
             environment: [:],
             liveLoadAsync: { await gate.load() }
         )
-        let model = DashboardModel(autorefresh: false, source: source)
-        let previousSelection = UserDefaults.standard.object(forKey: DashboardLoader.selectedSkillDefaultsKey)
-        defer {
-            if let previousSelection {
-                UserDefaults.standard.set(previousSelection, forKey: DashboardLoader.selectedSkillDefaultsKey)
-            } else {
-                UserDefaults.standard.removeObject(forKey: DashboardLoader.selectedSkillDefaultsKey)
-            }
-        }
+        var savedPath: String?
+        let model = DashboardModel(autorefresh: false, source: source, inventory: { _ in [] },
+                                   saveSelection: { savedPath = $0 })
 
         let initialRefresh = Task { @MainActor in await model.refresh() }
         await gate.waitForBlockedLoad()
         model.selectSkill(path: "Skills/testing/alternate/SKILL.md")
         XCTAssertEqual(model.pendingSelectionPath, "Skills/testing/alternate/SKILL.md")
-        await Task.yield()
+        XCTAssertEqual(savedPath, model.pendingSelectionPath)
         await gate.releaseBlockedLoad()
         await initialRefresh.value
-        try? await Task.sleep(for: .milliseconds(50))
 
         let loadCount = await gate.loadCount
         XCTAssertEqual(loadCount, 2)
-        XCTAssertEqual(model.pendingSelectionPath, "Skills/testing/alternate/SKILL.md",
-                       "An unrelated fixture must not clear the requested copy's loading state")
+        XCTAssertNil(model.pendingSelectionPath, "The queued load reached a terminal result")
+        XCTAssertFalse(model.hasLoadedEvidence, "Evidence from the unrelated fixture must not be published")
     }
 
     @MainActor
@@ -1161,7 +1154,7 @@ final class ReviewPopoverTests: XCTestCase {
         dashboard.fleet.selectedSkillPath = skillPath
         let gate = RefreshLoadGate(dashboard: dashboard, blockOnCall: 2)
         let source = DashboardDataSource(environment: [:], liveLoadAsync: { await gate.load() })
-        let model = DashboardModel(dashboard: dashboard, autorefresh: false, source: source)
+        let model = DashboardModel(dashboard: dashboard, autorefresh: false, source: source, inventory: { _ in [] })
 
         await model.refresh()
         try FileManager.default.setAttributes(
@@ -1174,7 +1167,6 @@ final class ReviewPopoverTests: XCTestCase {
         await model.refreshIfSelectedSkillChanged()
         await gate.releaseBlockedLoad()
         await activeRefresh.value
-        try? await Task.sleep(for: .milliseconds(50))
 
         let loadCount = await gate.loadCount
         XCTAssertEqual(loadCount, 3)

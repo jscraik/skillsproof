@@ -6,9 +6,10 @@ final class FocusNavigatorModel: ObservableObject {
     private var fingerprint: String
     private var hasManualSelection = false
 
-    init(candidate: PipelineCandidate) {
+    init(candidate: PipelineCandidate, initialStage: PipelineStage? = nil) {
         fingerprint = candidate.fingerprint
         selectedStage = candidate.activeReceipt?.stage ?? .candidateBaseline
+        if let initialStage { select(initialStage) }
     }
 
     func select(_ stage: PipelineStage) {

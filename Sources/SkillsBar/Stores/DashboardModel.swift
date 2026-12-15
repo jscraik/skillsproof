@@ -26,13 +26,22 @@ final class DashboardModel: ObservableObject {
     private var observedSkillDirectory: String?
     private var observedSkillSourceSignature: String?
     private var refreshQueued = false
+    private var order = DashboardRefreshOrder()
+    private let inventory: (URL) async -> [String]
+    private let saveSelection: (String) -> Void
     private let source: DashboardDataSource
 
     init(
         dashboard: SkillDashboard? = nil,
         autorefresh: Bool = true,
-        source: DashboardDataSource = DashboardDataSource()
+        source: DashboardDataSource = DashboardDataSource(),
+        inventory: @escaping (URL) async -> [String] = DashboardModel.discoverPaths,
+        saveSelection: @escaping (String) -> Void = {
+            UserDefaults.standard.set($0, forKey: DashboardLoader.selectedSkillDefaultsKey)
+        }
     ) {
+        self.inventory = inventory
+        self.saveSelection = saveSelection
         self.source = source
         self.dashboard = dashboard ?? source.initialDashboard
         self.hasLoadedEvidence = dashboard != nil || source.usesReviewFixture
@@ -60,40 +69,63 @@ final class DashboardModel: ObservableObject {
         }
         isRefreshing = true
         defer { isRefreshing = false }
-        let refreshStartedAt = Date()
-        refreshLogger.info("Evidence refresh started")
         repeat {
             refreshQueued = false
-            do {
-                let loadedDashboard = try await source.load { [weak self] localDashboard in
-                    guard let self else { return }
-                    guard pendingSelectionPath == nil || pendingSelectionPath == localDashboard.fleet.selectedSkillPath else { return }
-                    dashboard = localDashboard
-                    pendingSelectionPath = nil
-                    hasLoadedEvidence = true
-                    let elapsedMilliseconds = Int(Date().timeIntervalSince(refreshStartedAt) * 1_000)
-                    refreshLogger.info("Local evidence ready in \(elapsedMilliseconds, privacy: .public) ms")
-                }
-                if pendingSelectionPath == nil || pendingSelectionPath == loadedDashboard.fleet.selectedSkillPath {
-                    dashboard = loadedDashboard
-                    pendingSelectionPath = nil
-                }
-                let root = URL(fileURLWithPath: dashboard.repoPath)
-                availableSkillPaths = await Task.detached(priority: .utility) {
-                    DashboardLoader.discoverSkillPaths(root: root)
-                        + InstalledSkillDiscovery.paths(home: FileManager.default.homeDirectoryForCurrentUser)
-                }.value
-                await recordSelectedSkillDirectory()
-                let elapsedMilliseconds = Int(Date().timeIntervalSince(refreshStartedAt) * 1_000)
-                refreshLogger.info("Evidence refresh completed in \(elapsedMilliseconds, privacy: .public) ms")
-            } catch {
-                dashboard = SkillDashboard.placeholder.withError(error.localizedDescription)
-                pendingSelectionPath = nil
-                let elapsedMilliseconds = Int(Date().timeIntervalSince(refreshStartedAt) * 1_000)
-                refreshLogger.error("Evidence refresh failed after \(elapsedMilliseconds, privacy: .public) ms")
-            }
-            hasLoadedEvidence = true
+            let request = order.begin()
+            await loadEvidence(for: request)
         } while refreshQueued
+    }
+
+    private func loadEvidence(for request: UUID) async {
+        let start = Date()
+        refreshLogger.info("Evidence refresh started")
+        do {
+            let result = try await source.load { [weak self] local in
+                self?.publishLocal(local, request: request, start: start)
+            }
+            switch order.accept(.final(result.fleet.selectedSkillPath), from: request) {
+            case .ignore:
+                return
+            case .publish:
+                publish(result)
+            case .finishWithoutPublishing:
+                pendingSelectionPath = nil
+                return
+            }
+            await updateInventory(for: request, root: URL(fileURLWithPath: result.repoPath))
+            guard order.generation == request else { return }
+            refreshLogger.info("Evidence refresh completed in \(Int(-start.timeIntervalSinceNow * 1_000), privacy: .public) ms")
+        } catch {
+            guard order.accept(.failure, from: request) == .publish else { return }
+            publish(SkillDashboard.placeholder.withError(error.localizedDescription))
+            refreshLogger.error("Evidence refresh failed after \(Int(-start.timeIntervalSinceNow * 1_000), privacy: .public) ms")
+        }
+    }
+
+    private func publishLocal(_ local: SkillDashboard, request: UUID, start: Date) {
+        guard order.accept(.local(local.fleet.selectedSkillPath), from: request) == .publish else { return }
+        publish(local)
+        refreshLogger.info("Local evidence ready in \(Int(-start.timeIntervalSinceNow * 1_000), privacy: .public) ms")
+    }
+
+    private func publish(_ value: SkillDashboard) {
+        dashboard = value
+        pendingSelectionPath = nil
+        hasLoadedEvidence = true
+    }
+
+    private func updateInventory(for request: UUID, root: URL) async {
+        let paths = await inventory(root)
+        guard order.generation == request else { return }
+        availableSkillPaths = paths
+        await recordSelectedSkillDirectory()
+    }
+
+    private static func discoverPaths(root: URL) async -> [String] {
+        await Task.detached(priority: .utility) {
+            DashboardLoader.discoverSkillPaths(root: root)
+                + InstalledSkillDiscovery.paths(home: FileManager.default.homeDirectoryForCurrentUser)
+        }.value
     }
 
     var isSkillSelectionPinned: Bool {
@@ -106,11 +138,21 @@ final class DashboardModel: ObservableObject {
 
     func selectSkill(path: String) {
         guard !isSkillSelectionPinned else { return }
+        order.select(path)
+        sourceChangeDebounceTask?.cancel()
         pendingSelectionPath = path
-        UserDefaults.standard.set(path, forKey: DashboardLoader.selectedSkillDefaultsKey)
+        saveSelection(path)
         observedSkillDirectory = nil
         observedSkillSourceSignature = nil
-        Task { await refresh() }
+        if isRefreshing {
+            refreshQueued = true
+        } else {
+            let generation = order.generation
+            Task {
+                guard generation == order.generation else { return }
+                await refresh()
+            }
+        }
     }
 
     private func startRefreshLoop() {
@@ -152,9 +194,12 @@ final class DashboardModel: ObservableObject {
     }
 
     private func selectedSkillChanged() async -> Bool {
+        guard pendingSelectionPath == nil else { return false }
+        let generation = order.generation
         let directories = selectedSkillDirectories()
         let key = directories.map(\.path).joined(separator: "\n")
         let currentSignature = await Self.selectedSkillSourceSignature(in: directories)
+        guard generation == order.generation else { return false }
         guard observedSkillDirectory == key,
               let previousSignature = observedSkillSourceSignature else {
             let changed = observedSkillDirectory != nil
@@ -168,9 +213,12 @@ final class DashboardModel: ObservableObject {
     }
 
     private func recordSelectedSkillDirectory() async {
+        let generation = order.generation
         let directories = selectedSkillDirectories()
+        let signature = await Self.selectedSkillSourceSignature(in: directories)
+        guard generation == order.generation else { return }
         observedSkillDirectory = directories.map(\.path).joined(separator: "\n")
-        observedSkillSourceSignature = await Self.selectedSkillSourceSignature(in: directories)
+        observedSkillSourceSignature = signature
     }
 
     private func selectedSkillDirectories() -> [URL] {

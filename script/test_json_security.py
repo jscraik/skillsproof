@@ -22,7 +22,8 @@ print("bounded JSON parsing passed")
 ''')
             binary = scratch / 'probe'
             subprocess.run(['swiftc', '-module-cache-path', str(scratch / 'cache'),
-                            str(root / 'Sources/SkillsBarCore/Shell.swift'), str(main),
+                            str(root / 'Sources/SkillsBarCore/Shell.swift'),
+                            str(root / 'Sources/SkillsBarCore/ReceiptDecoder.swift'), str(main),
                             '-o', str(binary)], check=True, timeout=60, capture_output=True)
             for mode in ('valid', 'unmatched'):
                 with self.subTest(mode=mode):
