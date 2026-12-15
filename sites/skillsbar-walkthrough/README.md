@@ -61,9 +61,12 @@ The Cloudflare development adapter keeps bindings local and disables tunnels.
 The in-page icon uses a 168px WebP while the small PNG supplies the favicon.
 The app snapshot uses a lossless WebP; the original PNG remains its source asset.
 
-The `vinext`-scoped `image-size` override pins 2.0.4 because Vinext 0.0.50
-pins vulnerable 2.0.2. Remove the override when a validated Vinext update
-includes a patched parser. The `miniflare`-scoped `sharp` override pins 0.35.5
+Vinext 1.4.2 requires matching React, React DOM and React Server DOM Webpack
+versions plus a compatible Vite RSC plugin. Run `npm ci --strict-peer-deps`
+after changing these packages. The HTML tests and `npm run start` use Vite
+preview to load the built Worker's Cloudflare modules in the local runtime.
+
+The `miniflare`-scoped `sharp` override pins 0.35.5
 because Miniflare 5.20260926.1-alpha pins vulnerable 0.35.4. Remove it when
 a validated Miniflare update includes the patched image library. Recheck with
 `npm audit --audit-level=low` after
@@ -83,7 +86,7 @@ npm ci --ignore-scripts
 npm test
 npm run start -- --port 3008
 # In a second terminal:
-npm run test:browser -- http://localhost:3008/
+npm run test:browser -- http://127.0.0.1:3008/
 ```
 
 The browser check uses a locally installed Chrome. It covers layout at six
