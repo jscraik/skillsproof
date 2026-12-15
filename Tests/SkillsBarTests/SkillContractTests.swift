@@ -63,10 +63,11 @@ final class SkillContractTests: XCTestCase {
     }
 
     func testRetiredReviewPresentationIsAbsentFromModelAndLegacyTests() throws {
-        let model = try String(
-            contentsOf: repositoryRoot.appendingPathComponent("Sources/SkillsBar/Models/DashboardModels.swift"),
-            encoding: .utf8
-        )
+        let modelsDirectory = repositoryRoot.appendingPathComponent("Sources/SkillsBar/Models")
+        let modelFiles = try FileManager.default.contentsOfDirectory(
+            at: modelsDirectory, includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "swift" }
+        let model = try modelFiles.map { try String(contentsOf: $0, encoding: .utf8) }.joined(separator: "\n")
         let legacyTests = try String(
             contentsOf: repositoryRoot.appendingPathComponent("Tests/SkillsBarTests/ReviewPopoverTests.swift"),
             encoding: .utf8
